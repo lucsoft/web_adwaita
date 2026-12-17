@@ -486,8 +486,8 @@ export class GtkGrid extends GtkWidget {
 }
 
 export class GdkDisplay extends GObject {
-    constructor(public override internalPointer: Deno.PointerValue = gtk4.symbols.gdk_display_get_default()) {
-        super(internalPointer);
+    constructor(internalPointer?: Deno.PointerValue) {
+        super(internalPointer === undefined ? gtk4.symbols.gdk_display_get_default() : internalPointer, internalPointer !== undefined);
     }
 
     static getDefault() {
@@ -545,13 +545,18 @@ export class GtkIconTheme extends GObject {
     static forDisplay(display: GdkDisplay = new GdkDisplay()) {
         return new GtkIconTheme(
             gtk4.symbols.gtk_icon_theme_get_for_display(display.internalPointer),
+            false,
         );
     }
 
     getIconNames() {
         const buffer = gtk4.symbols.gtk_icon_theme_get_icon_names(this.internalPointer);
-        using strv = new GStrv(buffer);
-        return strv.toArray();
+        const strv = new GStrv(buffer);
+        try {
+            return strv.toArray();
+        } finally {
+            strv[Symbol.dispose]();
+        }
     }
 
     lookupIcon(iconName: string, size: number, scale: number, direction: GtkTextDirection, flags: number) {

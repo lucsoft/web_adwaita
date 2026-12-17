@@ -7,16 +7,17 @@ export const gobject = ffi.dlopen(
         linux: "libgobject-2.0.so",
     }[os],
     {
-        g_signal_connect_data: {
-            parameters: [
-                "pointer", // instance pointer
-                "buffer", // signal name
-                "function", // callback
-                "pointer", // user data
-                "function", // destroy callback
-                "i32", // connect flags
-            ],
-            result: "u64", // gulong handler ID on the supported 64-bit targets
+        g_cclosure_new: {
+            parameters: ["function", "pointer", "function"],
+            result: "pointer",
+        },
+        g_signal_connect_closure: {
+            parameters: ["pointer", "buffer", "pointer", "i32"],
+            result: "u64",
+        },
+        g_closure_unref: {
+            parameters: ["pointer"],
+            result: "void",
         },
         g_object_set_property: {
             parameters: [
@@ -111,8 +112,66 @@ export const gobject = ffi.dlopen(
     },
 );
 
-export class GCallback<const Definition extends Deno.UnsafeCallbackDefinition = Deno.UnsafeCallbackDefinition>
-    extends ffi.UnsafeCallback<Definition> {}
+export class GCallback<const Definition extends Deno.UnsafeCallbackDefinition = Deno.UnsafeCallbackDefinition> {
+    private native?: Deno.UnsafeCallback<Definition>;
+    private connections = 0;
+    // A caller that takes the raw pointer keeps it valid until close().
+    private pointerExposed = false;
+    private closed = false;
+
+    constructor(
+        readonly definition: Definition,
+        readonly callback: Deno.UnsafeCallbackFunction<Definition["parameters"], Definition["result"]>,
+    ) {}
+
+    private getNative() {
+        if (this.closed) throw new Error("Callback is closed");
+        return this.native ??= new ffi.UnsafeCallback(this.definition, this.callback);
+    }
+
+    private getExternalNative() {
+        const native = this.getNative();
+        this.pointerExposed = true;
+        return native;
+    }
+
+    get pointer() {
+        return this.getExternalNative().pointer;
+    }
+
+    ref() {
+        return this.getExternalNative().ref();
+    }
+
+    unref() {
+        return this.getExternalNative().unref();
+    }
+
+    static threadSafe = ffi.UnsafeCallback.threadSafe;
+
+    acquireForSignal() {
+        const pointer = this.getNative().pointer;
+        this.connections++;
+        return pointer;
+    }
+
+    releaseFromSignal() {
+        this.connections--;
+        this.closeIfUnused();
+    }
+
+    close() {
+        this.closed = true;
+        this.closeIfUnused();
+    }
+
+    private closeIfUnused() {
+        if (this.connections === 0 && (this.closed || !this.pointerExposed)) {
+            this.native?.close();
+            this.native = undefined;
+        }
+    }
+}
 
 export class DefaultHandler extends GCallback {
     constructor(callback: () => void) {
@@ -127,7 +186,20 @@ export class DefaultHandler extends GCallback {
 }
 
 // deno-lint-ignore no-explicit-any
-export type AnyGCallback = GCallback<any>;
+export type AnyGCallback = GCallback<any> | Deno.UnsafeCallback<any>;
+
+// Key by closure address so each connection can keep its own userData.
+const signalCallbacks = new Map<string, AnyGCallback>();
+const closureKey = (closure: Deno.PointerValue) => ffi.UnsafePointer.value(closure).toString();
+const releaseSignalClosure = new ffi.UnsafeCallback(
+    { parameters: ["pointer", "pointer"], result: "void" },
+    (_userData, closure) => {
+        const address = closureKey(closure);
+        const callback = signalCallbacks.get(address);
+        signalCallbacks.delete(address);
+        if (callback instanceof GCallback) callback.releaseFromSignal();
+    },
+);
 
 export enum GType {
     Invalid = 0 << 2,
@@ -192,8 +264,13 @@ export class GValue<Type extends GType> {
         value: GTypeValue<Type>,
     ): GValue<Type> {
         const gvalue = new GValue(type);
-        gvalue.value = value;
-        return gvalue;
+        try {
+            gvalue.value = value;
+            return gvalue;
+        } catch (error) {
+            gvalue[Symbol.dispose]();
+            throw error;
+        }
     }
 
     static from(value: AnyGValue): GValue<GType> {
@@ -209,6 +286,12 @@ export class GValue<Type extends GType> {
             return GValue.of(GType.Object, value);
         }
         throw new Error("Unsupported value type for GValue conversion");
+    }
+
+    [Symbol.dispose]() {
+        if (this.internalPointer === null) return;
+        gobject.symbols.g_value_unset(this.internalPointer);
+        this.internalPointer = null;
     }
 }
 
@@ -235,7 +318,7 @@ export class GStrv {
     }
 }
 export class GObject {
-    constructor(public internalPointer: Deno.PointerValue) {
+    constructor(public internalPointer: Deno.PointerValue, private readonly ownsReference = true) {
         if (this.internalPointer === null) {
             throw new Error("Failed to create GtkWidget");
         }
@@ -246,28 +329,46 @@ export class GObject {
         callback: AnyGCallback,
         userData?: Deno.PointerValue,
     ) {
-        gobject.symbols.g_signal_connect_data(
-            this.internalPointer,
-            cString(signal),
-            callback.pointer,
-            userData ?? null,
-            null,
-            0,
-        );
+        if (this.internalPointer === null) throw new Error("Cannot connect a disposed GObject");
+        const name = cString(signal);
+        const pointer = callback instanceof GCallback ? callback.acquireForSignal() : callback.pointer;
+        let closure: Deno.PointerValue = null;
+        let connected = false;
+        try {
+            closure = gobject.symbols.g_cclosure_new(pointer, userData ?? null, releaseSignalClosure.pointer);
+            if (closure === null) throw new Error("Failed to create signal closure");
+            signalCallbacks.set(closureKey(closure), callback);
+            // GLib takes the floating reference when the connection succeeds.
+            connected = gobject.symbols.g_signal_connect_closure(this.internalPointer, name, closure, 0) !== 0n;
+        } finally {
+            if (closure === null) {
+                if (callback instanceof GCallback) callback.releaseFromSignal();
+            } else if (!connected) {
+                gobject.symbols.g_closure_unref(closure);
+            }
+        }
         return this;
     }
 
     setProperty(propertyName: string, value: AnyGValue) {
-        gobject.symbols.g_object_set_property(
-            this.internalPointer,
-            cString(propertyName),
-            GValue.from(value).internalPointer,
-        );
+        const propertyValue = GValue.from(value);
+        try {
+            gobject.symbols.g_object_set_property(
+                this.internalPointer,
+                cString(propertyName),
+                propertyValue.internalPointer,
+            );
+        } finally {
+            if (!(value instanceof GValue)) propertyValue[Symbol.dispose]();
+        }
         return this;
     }
 
     [Symbol.dispose]() {
-        gobject.symbols.g_object_unref(this.internalPointer);
+        if (!this.ownsReference || this.internalPointer === null) return;
+        const pointer = this.internalPointer;
+        this.internalPointer = null;
+        gobject.symbols.g_object_unref(pointer);
     }
     // getProperty<Type extends GType>(propertyName: string, type: Type): GTypeValue<Type> {
     //     const value = gvalue.init(type);

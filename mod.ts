@@ -27,9 +27,16 @@ new Application("com.example.MyApp")
     .signalActivate((gtk) => {
         let counter = 0;
 
-        const icons = GtkIconTheme.forDisplay().getIconNames().map((icons) =>
-            GtkIconTheme.forDisplay().lookupIcon(icons, 48, 2, GtkTextDirection.NONE, 0)
-        );
+        const iconTheme = GtkIconTheme.forDisplay();
+        const colorRow = new ComboRow()
+            .setProperty("title", "Select an Option")
+            .setProperty("subtitle", "Choose from the dropdown.");
+        const colorModel = new GtkStringList();
+        try {
+            colorRow.setProperty("model", colorModel.append("Option 1").append("Option 2").append("Option 3"));
+        } finally {
+            colorModel[Symbol.dispose]();
+        }
 
         const propertiesPages = new PreferencesPage()
             .setProperty("title", "My Preferences Page")
@@ -195,22 +202,9 @@ new Application("com.example.MyApp")
                             ),
                     )
                     .add(
-                        new ComboRow()
-                            .setProperty("title", "Select an Option")
-                            .setProperty(
-                                "subtitle",
-                                "Choose from the dropdown.",
-                            )
-                            .setProperty(
-                                "model",
-                                new GtkStringList()
-                                    .append("Option 1")
-                                    .append("Option 2")
-                                    .append("Option 3"),
-                            )
-                            .onSelected((self) => {
-                                console.log(`Selected: ${self.selected}`);
-                            }),
+                        colorRow.onSelected((self) => {
+                            console.log(`Selected: ${self.selected}`);
+                        }),
                     )
                     // .add(new PasswordEntryRow())
                     // .add(new EntryRow()
@@ -271,14 +265,19 @@ new Application("com.example.MyApp")
                                         grid.setProperty("row-spacing", 10);
                                         grid.setProperty("column-spacing", 5);
                                         grid.setProperty("column-homogeneous", true);
-                                        for (const [index, icon] of icons.entries()) {
-                                            grid.attach(
-                                                GtkPicture.fromPaintable(icon).setProperty("vexpand", true).setProperty("valign", 0),
-                                                index % 10,
-                                                Math.floor(index / 10),
-                                                1,
-                                                1,
-                                            );
+                                        for (const [index, name] of iconTheme.getIconNames().entries()) {
+                                            const icon = iconTheme.lookupIcon(name, 48, 2, GtkTextDirection.NONE, 0);
+                                            try {
+                                                grid.attach(
+                                                    GtkPicture.fromPaintable(icon).setProperty("vexpand", true).setProperty("valign", 0),
+                                                    index % 10,
+                                                    Math.floor(index / 10),
+                                                    1,
+                                                    1,
+                                                );
+                                            } finally {
+                                                icon[Symbol.dispose]();
+                                            }
                                         }
                                         return grid.setMarginTop(30);
                                     })(),

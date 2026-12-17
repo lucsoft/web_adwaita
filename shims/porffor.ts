@@ -78,6 +78,7 @@ export const ffi = {
     UnsafeCallback,
     UnsafePointer: {
         of: getRawPointer,
+        value: (pointer) => pointer ?? 0n,
         create: (address) => address === 0n ? null : address,
     },
     UnsafePointerView,
