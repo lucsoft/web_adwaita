@@ -1,6 +1,7 @@
+import { ffi } from "./ffi.ts";
 import { os } from "./utils.ts";
 
-export const gio = Deno.dlopen(
+export const gio = ffi.dlopen(
     {
         darwin: "libgio-2.0.dylib",
         linux: "libgio-2.0.so",

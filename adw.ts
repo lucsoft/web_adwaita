@@ -1,9 +1,10 @@
+import { ffi } from "./ffi.ts";
 import { AnyGValue, DefaultHandler, GCallback } from "./gobj.ts";
 import { gtk4, GtkAdjustment, GtkApplication, GtkApplicationWindow, GtkImage, GtkLayoutManager, GtkWidget } from "./gtk4.ts";
 import { gio } from "./libs.ts";
 import { cString, os } from "./utils.ts";
 
-export const adwaita = Deno.dlopen(
+export const adwaita = ffi.dlopen(
     {
         darwin: "libadwaita-1.dylib",
         linux: "libadwaita-1.so",
@@ -625,7 +626,7 @@ export class Application extends GtkApplication {
                     callback(this);
                 } catch (error) {
                     console.error("Error during activation:", error);
-                    Deno.exit(1);
+                    ffi.exit(1);
                 }
             }),
         );
@@ -1253,7 +1254,7 @@ export class AlertDialog extends Dialog {
                 (_, responseId) => {
                     if (responseId === null) return;
                     callback(
-                        new Deno.UnsafePointerView(responseId).getCString(),
+                        new ffi.UnsafePointerView(responseId).getCString(),
                     );
                 },
             ),

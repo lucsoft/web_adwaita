@@ -1,7 +1,7 @@
-import { Arrays, Compounds, Primitives } from "jsr:@denosaurs/byte-type";
+import { ffi } from "./ffi.ts";
 import { cString, os } from "./utils.ts";
 
-export const gobject = Deno.dlopen(
+export const gobject = ffi.dlopen(
     {
         darwin: "libgobject-2.0.dylib",
         linux: "libgobject-2.0.so",
@@ -16,7 +16,7 @@ export const gobject = Deno.dlopen(
                 "function", // destroy callback
                 "i32", // connect flags
             ],
-            result: "pointer", // actually returns a handler id, a pointer-sized integer
+            result: "u64", // gulong handler ID on the supported 64-bit targets
         },
         g_object_set_property: {
             parameters: [
@@ -112,7 +112,7 @@ export const gobject = Deno.dlopen(
 );
 
 export class GCallback<const Definition extends Deno.UnsafeCallbackDefinition = Deno.UnsafeCallbackDefinition>
-    extends Deno.UnsafeCallback<Definition> {}
+    extends ffi.UnsafeCallback<Definition> {}
 
 export class DefaultHandler extends GCallback {
     constructor(callback: () => void) {
@@ -128,13 +128,6 @@ export class DefaultHandler extends GCallback {
 
 // deno-lint-ignore no-explicit-any
 export type AnyGCallback = GCallback<any>;
-
-const gpointer = Primitives.u64;
-
-const gvalue = new Compounds.SizedStruct({
-    type: Primitives.u64,
-    data: new Arrays.SizedArrayType(gpointer, 2),
-});
 
 export enum GType {
     Invalid = 0 << 2,
@@ -160,10 +153,11 @@ type GTypeValue<Type extends GType> = Type extends GType.String ? string
 
 export class GValue<Type extends GType> {
     public internalPointer: Deno.PointerValue;
-    private buffer: Uint8Array<ArrayBuffer>;
+    private buffer: BigUint64Array<ArrayBuffer>;
     constructor(private type: Type) {
-        this.buffer = new Uint8Array(gvalue.byteSize);
-        this.internalPointer = Deno.UnsafePointer.of(this.buffer);
+        // GValue contains a GType and two 64-bit data slots on the supported 64-bit targets.
+        this.buffer = new BigUint64Array(3);
+        this.internalPointer = ffi.UnsafePointer.of(this.buffer);
         gobject.symbols.g_value_init(this.internalPointer, BigInt(type));
     }
 
@@ -223,14 +217,14 @@ export class GStrv {
     }
 
     toArray(): string[] {
-        const view = new Deno.UnsafePointerView(this.internalPointer!);
+        const view = new ffi.UnsafePointerView(this.internalPointer!);
         let bufferIndex = 0;
         const list: string[] = [];
         while (true) {
             const addr = view.getBigUint64(bufferIndex * 8);
             if (addr === 0n) break;
-            const strPtr = Deno.UnsafePointer.create(addr);
-            list.push(new Deno.UnsafePointerView(strPtr!).getCString());
+            const strPtr = ffi.UnsafePointer.create(addr);
+            list.push(new ffi.UnsafePointerView(strPtr!).getCString());
             bufferIndex++;
         }
         return list;

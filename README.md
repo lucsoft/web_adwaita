@@ -19,6 +19,15 @@
 1. brew install libadwaita
 2. DYLD_LIBRARY_PATH=/opt/homebrew/lib deno run -A mod.ts
 
+### Porffor (Linux)
+
+With GTK4, libadwaita, and a Porffor build that includes `node:ffi`, build and run the demo from the checkout:
+
+```sh
+porf --alias:./ffi.ts=./shims/porffor.ts -O0 mod.ts -o porffor-demo
+./porffor-demo
+```
+
 ### References
 
 - [Deno FFI Documentation](https://docs.deno.com/runtime/fundamentals/ffi/)

@@ -1,7 +1,8 @@
+import { ffi } from "./ffi.ts";
 import { GInitiallyUnowned, GObject, GStrv } from "./gobj.ts";
 import { cString, os } from "./utils.ts";
 
-export const gtk4 = Deno.dlopen(
+export const gtk4 = ffi.dlopen(
     {
         darwin: "libgtk-4.dylib",
         linux: "libgtk-4.so",
